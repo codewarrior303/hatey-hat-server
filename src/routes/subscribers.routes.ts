@@ -33,7 +33,7 @@ router.get("/status", optionalVerifyJwt, async (req, res, next) => {
     const collection = db.collection("subscribers");
 
     const existing = await collection.findOne({ email: userEmail });
-    const isSubscribed = Boolean(existing);
+    const isSubscribed = Boolean(existing && existing.status !== "unsubscribed");
     return res.status(200).json({
       success: true,
       data: {
@@ -60,7 +60,7 @@ router.post("/", verifyJwt, async (req, res, next) => {
     const collection = db.collection("subscribers");
 
     const existing = await collection.findOne({ email: userEmail });
-    if (existing) {
+    if (existing && existing.status !== "unsubscribed") {
       return res.status(200).json({
         success: true,
         message: "You are already subscribed to community updates!",
@@ -70,19 +70,27 @@ router.post("/", verifyJwt, async (req, res, next) => {
       });
     }
 
-    const result = await collection.insertOne({
+    const updateDoc = {
       email: userEmail,
       userId: req.user!.id,
       userName: req.user!.name,
+      status: "subscribed",
       subscribedAt: new Date(),
+      unsubscribedAt: null,
       ip: req.ip || null,
       userAgent: (req.headers["user-agent"] as string) || null,
-    });
+    };
+
+    await collection.updateOne(
+      { email: userEmail },
+      { $set: updateDoc },
+      { upsert: true }
+    );
 
     return res.status(201).json({
       success: true,
       message: "Thank you for subscribing to community updates!",
-      data: { id: result.insertedId.toString(), email: userEmail, isSubscribed: true },
+      data: { email: userEmail, isSubscribed: true },
       isSubscribed: true,
       email: userEmail,
     });
@@ -112,7 +120,20 @@ router.post("/unsubscribe", optionalVerifyJwt, async (req, res, next) => {
     const db = await getDb();
     const collection = db.collection("subscribers");
 
-    await collection.deleteOne({ email: userEmail });
+    await collection.updateOne(
+      { email: userEmail },
+      {
+        $set: {
+          status: "unsubscribed",
+          unsubscribedAt: new Date(),
+        },
+        $setOnInsert: {
+          email: userEmail,
+          subscribedAt: new Date(),
+        },
+      },
+      { upsert: true }
+    );
 
     return res.status(200).json({
       success: true,
@@ -147,7 +168,20 @@ router.delete("/", optionalVerifyJwt, async (req, res, next) => {
     const db = await getDb();
     const collection = db.collection("subscribers");
 
-    await collection.deleteOne({ email: userEmail });
+    await collection.updateOne(
+      { email: userEmail },
+      {
+        $set: {
+          status: "unsubscribed",
+          unsubscribedAt: new Date(),
+        },
+        $setOnInsert: {
+          email: userEmail,
+          subscribedAt: new Date(),
+        },
+      },
+      { upsert: true }
+    );
 
     return res.status(200).json({
       success: true,

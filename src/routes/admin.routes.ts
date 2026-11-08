@@ -26,6 +26,7 @@ router.get("/metrics", verifyJwt, requireAdmin, async (_req, res) => {
   const joinsColl = db.collection<JoinDoc>("joins");
   const metricsColl = db.collection("metrics");
   const auditColl = db.collection("security_audit");
+  const subscribersColl = db.collection("subscribers");
 
   const [
     currentEvents,
@@ -38,6 +39,7 @@ router.get("/metrics", verifyJwt, requireAdmin, async (_req, res) => {
     auditDeletedCount,
     auditCreatedCount,
     recentAudits,
+    subscribersList,
   ] = await Promise.all([
     eventsColl.find({}).sort({ eventDate: -1 }).toArray(),
     eventsColl.countDocuments({ eventDate: { $gt: now } }),
@@ -48,8 +50,25 @@ router.get("/metrics", verifyJwt, requireAdmin, async (_req, res) => {
     metricsColl.findOne({ _id: "created_events" as any }),
     auditColl.countDocuments({ action: "event_deleted" }),
     auditColl.countDocuments({ action: "event_created" }),
-    auditColl.find({}).sort({ timestamp: -1 }).limit(15).toArray(),
+    auditColl.find({}).sort({ timestamp: -1 }).limit(100).toArray(),
+    subscribersColl.find({}).sort({ subscribedAt: -1, unsubscribedAt: -1, _id: -1 }).toArray(),
   ]);
+
+  const totalActiveSubscribers = subscribersList.filter(
+    (s: any) => s.status !== "unsubscribed"
+  ).length;
+  const totalUnsubscribed = subscribersList.filter(
+    (s: any) => s.status === "unsubscribed"
+  ).length;
+
+  const formattedSubscribers = subscribersList.map((s: any) => ({
+    _id: s._id?.toString(),
+    email: s.email,
+    userName: s.userName || s.email?.split("@")[0] || "Supporter",
+    status: s.status === "unsubscribed" ? "unsubscribed" : "subscribed",
+    subscribedAt: s.subscribedAt || s._id?.getTimestamp?.() || new Date(),
+    unsubscribedAt: s.unsubscribedAt || null,
+  }));
 
   // Deleted events count (highest of metric vs audit count)
   const totalEventsDeleted = Math.max(
@@ -108,8 +127,11 @@ router.get("/metrics", verifyJwt, requireAdmin, async (_req, res) => {
         currentEventsCount: currentEvents.length,
         totalJoins,
         liveJoins: liveJoinsCount,
+        totalSubscribers: totalActiveSubscribers,
+        totalUnsubscribed,
       },
       events: eventBreakdown,
+      subscribers: formattedSubscribers,
       recentActivity: recentAudits,
     },
   });
