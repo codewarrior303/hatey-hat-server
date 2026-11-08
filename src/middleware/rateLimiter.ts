@@ -119,3 +119,11 @@ export const statsLimiter = createMongoRateLimiter({
   keyPrefix: "stats",
   message: "Metrics rate limit reached. Please wait a moment.",
 });
+
+/** Strict Admin Limiter to protect admin endpoints against brute force, scraping, or crash attacks (120 requests / 5 minutes) */
+export const adminLimiter = createMongoRateLimiter({
+  windowMs: 5 * 60 * 1000,
+  max: 120,
+  keyPrefix: "admin",
+  message: "Admin request threshold reached. Protected to maintain infrastructure stability.",
+});

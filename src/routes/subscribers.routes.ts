@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { getDb } from "../db/client.js";
 import { verifyJwt, optionalVerifyJwt } from "../middleware/verifyJwt.js";
+import { invalidateAdminMetricsCache } from "./admin.routes.js";
 
 const router = Router();
 
@@ -97,6 +98,8 @@ router.post("/", optionalVerifyJwt, async (req, res, next) => {
       { upsert: true }
     );
 
+    invalidateAdminMetricsCache();
+
     return res.status(201).json({
       success: true,
       message: "Thank you for subscribing to community updates!",
@@ -145,6 +148,8 @@ router.post("/unsubscribe", optionalVerifyJwt, async (req, res, next) => {
       { upsert: true }
     );
 
+    invalidateAdminMetricsCache();
+
     return res.status(200).json({
       success: true,
       message: "You have been unsubscribed from community updates.",
@@ -192,6 +197,8 @@ router.delete("/", optionalVerifyJwt, async (req, res, next) => {
       },
       { upsert: true }
     );
+
+    invalidateAdminMetricsCache();
 
     return res.status(200).json({
       success: true,

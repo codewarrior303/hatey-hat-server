@@ -7,6 +7,7 @@ import { writeLimiter, searchLimiter, statsLimiter, getClientIp } from "../middl
 import { ApiError } from "../utils/ApiError.js";
 import { escapeRegex, toObjectId, upgradeToHighResUrl } from "../utils/helpers.js";
 import { logSecurityAudit } from "../utils/auditLogger.js";
+import { invalidateAdminMetricsCache } from "./admin.routes.js";
 import type { EventDoc, JoinDoc } from "../types/models.js";
 import {
   createEventSchema,
@@ -210,6 +211,8 @@ router.post("/", writeLimiter, verifyJwt, validateBody(createEventSchema), async
     details: { eventId: result.insertedId.toString(), title: doc.title },
   });
 
+  invalidateAdminMetricsCache();
+
   res.status(201).json({ success: true, message: "Event created successfully", data: { ...doc, _id: result.insertedId } });
 });
 
@@ -315,6 +318,8 @@ router.delete("/:id", writeLimiter, verifyJwt, async (req, res) => {
     details: { eventId: event._id.toString(), removedJoins: removedJoins.deletedCount },
   });
 
+  invalidateAdminMetricsCache();
+
   res.json({
     success: true,
     message: "Event deleted successfully",
@@ -377,6 +382,8 @@ router.post("/:id/join", writeLimiter, verifyJwt, async (req, res) => {
       method: req.method,
       details: { eventId: _id.toString(), eventTitle: event.title },
     }).catch(() => {});
+
+    invalidateAdminMetricsCache();
 
     res.status(201).json({
       success: true,

@@ -1,5 +1,8 @@
 import { MongoClient, type Db } from "mongodb";
 import { env } from "../config/env.js";
+import { dbCircuitBreaker } from "./circuitBreaker.js";
+
+export { dbCircuitBreaker };
 
 /**
  * Cached MongoDB connection.
@@ -45,21 +48,30 @@ async function ensureIndexes(db: Db) {
 }
 
 export async function getDb(): Promise<Db> {
-  if (!cache.promise) {
-    const client = new MongoClient(env.mongoUri, { maxPoolSize: 10, serverSelectionTimeoutMS: 8000 });
-    cache.promise = client.connect().then((connected) => {
-      cache.client = connected;
-      return connected;
-    });
-    cache.promise.catch(() => {
-      // Allow a retry on the next request if the first connection fails.
-      cache.promise = null;
-    });
-  }
-  const client = await cache.promise;
-  const db = client.db(env.mongoDb);
-  await ensureIndexes(db);
-  return db;
+  return dbCircuitBreaker.execute(async () => {
+    if (!cache.promise) {
+      const client = new MongoClient(env.mongoUri, {
+        maxPoolSize: 20,
+        minPoolSize: 2,
+        maxIdleTimeMS: 30000,
+        connectTimeoutMS: 5000,
+        socketTimeoutMS: 15000,
+        serverSelectionTimeoutMS: 5000,
+      });
+      cache.promise = client.connect().then((connected) => {
+        cache.client = connected;
+        return connected;
+      });
+      cache.promise.catch(() => {
+        // Allow a retry on the next request if connection fails.
+        cache.promise = null;
+      });
+    }
+    const client = await cache.promise;
+    const db = client.db(env.mongoDb);
+    await ensureIndexes(db);
+    return db;
+  });
 }
 
 export async function closeDb() {

@@ -1,6 +1,8 @@
 import { Router } from "express";
 import { getDb } from "../db/client.js";
 import { verifyJwt } from "../middleware/verifyJwt.js";
+import { adminLimiter, getClientIp } from "../middleware/rateLimiter.js";
+import { logSecurityAudit } from "../utils/auditLogger.js";
 import { ApiError } from "../utils/ApiError.js";
 import { toObjectId } from "../utils/helpers.js";
 import type { EventDoc, JoinDoc } from "../types/models.js";
@@ -9,17 +11,48 @@ export const ADMIN_EMAIL = "abirahnafshahriar@gmail.com";
 
 const router = Router();
 
+// Apply strict rate limiting to protect all administrative operations
+router.use(adminLimiter);
+
+// In-memory circuit-level deduplication cache to protect MongoDB from crashing
+let cachedAdminMetrics: any = null;
+let lastMetricsFetchTime = 0;
+const METRICS_CACHE_TTL_MS = 3500; // 3.5 seconds TTL for rapid background polling
+
+export function invalidateAdminMetricsCache() {
+  cachedAdminMetrics = null;
+  lastMetricsFetchTime = 0;
+}
+
 // Middleware strictly verifying the authenticated user is the designated admin
-function requireAdmin(req: any, _res: any, next: any) {
+async function requireAdmin(req: any, _res: any, next: any) {
   const email = req.user?.email?.toLowerCase().trim();
   if (!email || email !== ADMIN_EMAIL.toLowerCase()) {
-    throw ApiError.forbidden("Access denied. Administrator privileges required.");
+    const clientIp = getClientIp(req);
+    await logSecurityAudit({
+      action: "forbidden_access_attempt",
+      ip: clientIp,
+      userId: req.user?.id,
+      userEmail: email || "unknown",
+      path: req.originalUrl,
+      method: req.method,
+      details: { attemptedRole: "admin", targetEndpoint: req.originalUrl },
+    }).catch(() => {});
+
+    throw ApiError.forbidden("Access denied. Unauthorized identity attempting administrative access.");
   }
   next();
 }
 
 /** GET /api/admin/metrics – comprehensive admin analytics */
 router.get("/metrics", verifyJwt, requireAdmin, async (_req, res) => {
+  const currentTime = Date.now();
+  if (cachedAdminMetrics && currentTime - lastMetricsFetchTime < METRICS_CACHE_TTL_MS) {
+    res.setHeader("Cache-Control", "no-cache, no-store, must-revalidate");
+    res.setHeader("X-Metrics-Cache", "HIT");
+    return res.json({ success: true, data: cachedAdminMetrics });
+  }
+
   const db = await getDb();
   const now = new Date();
 
@@ -116,25 +149,31 @@ router.get("/metrics", verifyJwt, requireAdmin, async (_req, res) => {
     createdAt: e.createdAt,
   }));
 
+  const responseData = {
+    stats: {
+      totalEventsCreated,
+      totalEventsDeleted,
+      upcomingEvents: upcomingEventsCount,
+      concludedEvents: concludedEventsCount,
+      currentEventsCount: currentEvents.length,
+      totalJoins,
+      liveJoins: liveJoinsCount,
+      totalSubscribers: totalActiveSubscribers,
+      totalUnsubscribed,
+    },
+    events: eventBreakdown,
+    subscribers: formattedSubscribers,
+    recentActivity: recentAudits,
+  };
+
+  cachedAdminMetrics = responseData;
+  lastMetricsFetchTime = Date.now();
+
   res.setHeader("Cache-Control", "no-cache, no-store, must-revalidate");
+  res.setHeader("X-Metrics-Cache", "MISS");
   res.json({
     success: true,
-    data: {
-      stats: {
-        totalEventsCreated,
-        totalEventsDeleted,
-        upcomingEvents: upcomingEventsCount,
-        concludedEvents: concludedEventsCount,
-        currentEventsCount: currentEvents.length,
-        totalJoins,
-        liveJoins: liveJoinsCount,
-        totalSubscribers: totalActiveSubscribers,
-        totalUnsubscribed,
-      },
-      events: eventBreakdown,
-      subscribers: formattedSubscribers,
-      recentActivity: recentAudits,
-    },
+    data: responseData,
   });
 });
 
@@ -164,6 +203,8 @@ router.delete("/events/concluded/all", verifyJwt, requireAdmin, async (_req, res
       { upsert: true }
     )
     .catch(() => {});
+
+  invalidateAdminMetricsCache();
 
   res.json({
     success: true,
@@ -195,6 +236,8 @@ router.delete("/events/:id", verifyJwt, requireAdmin, async (req, res) => {
       { upsert: true }
     )
     .catch(() => {});
+
+  invalidateAdminMetricsCache();
 
   res.json({
     success: true,
