@@ -5,7 +5,7 @@ import { verifyJwt } from "../middleware/verifyJwt.js";
 import { validateBody } from "../middleware/validate.js";
 import { writeLimiter, searchLimiter, statsLimiter, getClientIp } from "../middleware/rateLimiter.js";
 import { ApiError } from "../utils/ApiError.js";
-import { escapeRegex, toObjectId } from "../utils/helpers.js";
+import { escapeRegex, toObjectId, upgradeToHighResUrl } from "../utils/helpers.js";
 import { logSecurityAudit } from "../utils/auditLogger.js";
 import type { EventDoc, JoinDoc } from "../types/models.js";
 import {
@@ -179,6 +179,7 @@ router.post("/", writeLimiter, verifyJwt, validateBody(createEventSchema), async
 
   const doc: EventDoc = {
     ...body,
+    thumbnail: upgradeToHighResUrl(body.thumbnail) || body.thumbnail,
     creatorEmail: user.email,
     creatorName: user.name,
     createdAt: now,
@@ -233,6 +234,10 @@ router.patch("/:id", writeLimiter, verifyJwt, validateBody(updateEventSchema), a
     const checkLocation = body.location || event.location;
     const checkDate = body.eventDate ? new Date(body.eventDate) : event.eventDate;
     await checkEventSchedulingConflict(checkType, checkLocation, checkDate, event._id);
+  }
+
+  if (body.thumbnail) {
+    body.thumbnail = upgradeToHighResUrl(body.thumbnail) || body.thumbnail;
   }
 
   const updated = await (await events()).findOneAndUpdate(
