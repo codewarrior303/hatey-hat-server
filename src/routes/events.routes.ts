@@ -126,6 +126,50 @@ router.get("/my", verifyJwt, async (req, res) => {
   res.json({ success: true, count: data.length, data });
 });
 
+/** GET /api/events/:id/participants – list of volunteers who joined this event (creator/admin only). */
+router.get("/:id/participants", verifyJwt, async (req, res) => {
+  const _id = toObjectId(req.params.id, "event id");
+  const event = await (await events()).findOne({ _id });
+  if (!event) throw ApiError.notFound("Event not found");
+
+  const user = req.user!;
+  const isCreator = event.creatorEmail.toLowerCase() === user.email.toLowerCase();
+  const isAdmin = user.role === "admin";
+
+  if (!isCreator && !isAdmin) {
+    throw ApiError.forbidden("Only the event organizer has permission to view the volunteer roster.");
+  }
+
+  const participants = await (await joins())
+    .find({ eventId: _id })
+    .sort({ joinedAt: 1 })
+    .project({
+      _id: 1,
+      userEmail: 1,
+      userName: 1,
+      joinedAt: 1,
+    })
+    .toArray();
+
+  res.setHeader("Cache-Control", "no-cache, no-store, must-revalidate");
+  res.json({
+    success: true,
+    data: {
+      event: {
+        _id: event._id,
+        title: event.title,
+        eventType: event.eventType,
+        eventDate: event.eventDate,
+        location: event.location,
+        creatorName: event.creatorName,
+        creatorEmail: event.creatorEmail,
+      },
+      count: participants.length,
+      participants,
+    },
+  });
+});
+
 /** GET /api/events/:id – single event (public). Includes participant count. */
 router.get("/:id", async (req, res) => {
   const _id = toObjectId(req.params.id, "event id");

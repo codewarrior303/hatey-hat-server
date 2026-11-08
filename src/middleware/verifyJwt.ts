@@ -10,6 +10,7 @@ export type AuthUser = {
   email: string;
   name: string;
   image?: string | null;
+  role?: string;
 };
 
 declare global {
@@ -34,6 +35,7 @@ type BetterAuthPayload = JWTPayload & {
   email?: string;
   name?: string;
   image?: string | null;
+  role?: string;
 };
 
 /**
@@ -81,6 +83,7 @@ export const verifyJwt: RequestHandler = async (req, res, next) => {
       email,
       name: payload.name?.trim() || email.split("@")[0]!,
       image: payload.image ?? null,
+      role: (payload as any).role || undefined,
     };
 
     next();
