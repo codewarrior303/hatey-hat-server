@@ -187,6 +187,19 @@ router.post("/", writeLimiter, verifyJwt, validateBody(createEventSchema), async
   };
   const result = await (await events()).insertOne(doc);
 
+  // Increment all-time created events counter in metrics collection
+  getDb()
+    .then((db) => {
+      db.collection("metrics")
+        .updateOne(
+          { _id: "created_events" as any },
+          { $inc: { count: 1 } },
+          { upsert: true }
+        )
+        .catch(() => {});
+    })
+    .catch(() => {});
+
   await logSecurityAudit({
     action: "event_created",
     ip: clientIp,
@@ -277,6 +290,19 @@ router.delete("/:id", writeLimiter, verifyJwt, async (req, res) => {
   const removedJoins = await (await joins()).deleteMany({
     $or: [{ eventId: event._id }, { eventId: event._id.toString() as any }],
   });
+
+  // Increment all-time deleted events counter in metrics collection
+  getDb()
+    .then((db) => {
+      db.collection("metrics")
+        .updateOne(
+          { _id: "deleted_events" as any },
+          { $inc: { count: 1 } },
+          { upsert: true }
+        )
+        .catch(() => {});
+    })
+    .catch(() => {});
 
   await logSecurityAudit({
     action: "event_deleted",
