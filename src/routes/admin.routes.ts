@@ -6,6 +6,7 @@ import { logSecurityAudit } from "../utils/auditLogger.js";
 import { ApiError } from "../utils/ApiError.js";
 import { toObjectId } from "../utils/helpers.js";
 import type { EventDoc, JoinDoc } from "../types/models.js";
+import { invalidatePublicStatsCache } from "./events.routes.js";
 
 export const ADMIN_EMAIL = "abirahnafshahriar@gmail.com";
 
@@ -205,6 +206,7 @@ router.delete("/events/concluded/all", verifyJwt, requireAdmin, async (_req, res
     .catch(() => {});
 
   invalidateAdminMetricsCache();
+  invalidatePublicStatsCache();
 
   res.json({
     success: true,
@@ -238,6 +240,7 @@ router.delete("/events/:id", verifyJwt, requireAdmin, async (req, res) => {
     .catch(() => {});
 
   invalidateAdminMetricsCache();
+  invalidatePublicStatsCache();
 
   res.json({
     success: true,

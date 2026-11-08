@@ -22,6 +22,16 @@ const router = Router();
 const events = async () => (await getDb()).collection<EventDoc>("events");
 const joins = async () => (await getDb()).collection<JoinDoc>("joins");
 
+// In-memory micro-cache for high-concurrency public stats (absorbs millions of hits in RAM)
+let cachedStatsSummary: any = null;
+let lastStatsSummaryTime = 0;
+const STATS_CACHE_TTL_MS = 5000;
+
+export function invalidatePublicStatsCache() {
+  cachedStatsSummary = null;
+  lastStatsSummaryTime = 0;
+}
+
 /** GET /api/events – upcoming events only. Supports ?search=&type=&limit= */
 router.get(
   "/",
@@ -54,6 +64,13 @@ router.get(
 
 /** GET /api/events/stats/summary – live metrics from real database (honest numbers) */
 router.get("/stats/summary", statsLimiter, async (_req, res) => {
+  const nowTime = Date.now();
+  if (cachedStatsSummary && nowTime - lastStatsSummaryTime < STATS_CACHE_TTL_MS) {
+    res.setHeader("Cache-Control", "public, max-age=5, s-maxage=10, stale-while-revalidate=30");
+    res.setHeader("X-Stats-Cache", "HIT");
+    return res.json({ success: true, data: cachedStatsSummary });
+  }
+
   const now = new Date();
   const eventsColl = await events();
   const joinsColl = await joins();
@@ -84,16 +101,21 @@ router.get("/stats/summary", statsLimiter, async (_req, res) => {
       .catch(() => {});
   }
 
-  res.setHeader("Cache-Control", "no-cache, no-store, must-revalidate");
-  res.setHeader("Pragma", "no-cache");
+  const responseData = {
+    upcomingEvents: upcomingCount,
+    totalJoins,
+    categoriesCount: distinctTypes.length,
+    locationsCount: distinctLocations.length,
+  };
+
+  cachedStatsSummary = responseData;
+  lastStatsSummaryTime = Date.now();
+
+  res.setHeader("Cache-Control", "public, max-age=5, s-maxage=10, stale-while-revalidate=30");
+  res.setHeader("X-Stats-Cache", "MISS");
   res.json({
     success: true,
-    data: {
-      upcomingEvents: upcomingCount,
-      totalJoins,
-      categoriesCount: distinctTypes.length,
-      locationsCount: distinctLocations.length,
-    },
+    data: responseData,
   });
 });
 
@@ -212,6 +234,7 @@ router.post("/", writeLimiter, verifyJwt, validateBody(createEventSchema), async
   });
 
   invalidateAdminMetricsCache();
+  invalidatePublicStatsCache();
 
   res.status(201).json({ success: true, message: "Event created successfully", data: { ...doc, _id: result.insertedId } });
 });
@@ -319,6 +342,7 @@ router.delete("/:id", writeLimiter, verifyJwt, async (req, res) => {
   });
 
   invalidateAdminMetricsCache();
+  invalidatePublicStatsCache();
 
   res.json({
     success: true,
@@ -384,6 +408,7 @@ router.post("/:id/join", writeLimiter, verifyJwt, async (req, res) => {
     }).catch(() => {});
 
     invalidateAdminMetricsCache();
+  invalidatePublicStatsCache();
 
     res.status(201).json({
       success: true,

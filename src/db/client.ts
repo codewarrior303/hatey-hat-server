@@ -21,11 +21,13 @@ async function ensureIndexes(db: Db) {
     await Promise.all([
       // Events indexes
       db.collection("events").createIndex({ eventDate: 1 }, { name: "idx_events_eventDate" }),
+      db.collection("events").createIndex({ eventType: 1, eventDate: 1 }, { name: "idx_events_type_date" }),
       db.collection("events").createIndex({ creatorEmail: 1, eventDate: 1 }, { name: "idx_events_creator_date" }),
       db.collection("events").createIndex({ eventType: 1, location: 1, eventDate: 1 }, { name: "idx_events_conflict_check" }),
 
-      // Joins unique constraint index (prevents duplicate joins at the database layer)
+      // Joins indexes (fast participant lookups & unique join enforcement)
       db.collection("joins").createIndex({ eventId: 1, userEmail: 1 }, { unique: true, name: "unique_event_user" }),
+      db.collection("joins").createIndex({ eventId: 1 }, { name: "idx_joins_eventId" }),
       db.collection("joins").createIndex({ userEmail: 1, eventDate: 1 }, { name: "idx_joins_user_date" }),
 
       // Rate limit counters TTL index (automatically drops expired rate limit records)
@@ -38,8 +40,9 @@ async function ensureIndexes(db: Db) {
       ),
       db.collection("security_audit").createIndex({ action: 1, timestamp: -1 }, { name: "idx_audit_action_time" }),
 
-      // Newsletter subscribers unique email index
+      // Newsletter subscribers indexes
       db.collection("subscribers").createIndex({ email: 1 }, { unique: true, name: "unique_subscriber_email" }),
+      db.collection("subscribers").createIndex({ status: 1 }, { name: "idx_subscribers_status" }),
     ]);
     cache.indexesReady = true;
   } catch (err) {
