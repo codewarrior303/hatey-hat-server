@@ -56,13 +56,32 @@ router.get("/stats/summary", statsLimiter, async (_req, res) => {
   const now = new Date();
   const eventsColl = await events();
   const joinsColl = await joins();
+  const db = await getDb();
 
-  const [upcomingCount, totalJoins, distinctTypes, distinctLocations] = await Promise.all([
-    eventsColl.countDocuments({ eventDate: { $gt: now } }),
-    joinsColl.countDocuments({}),
-    eventsColl.distinct("eventType"),
-    eventsColl.distinct("location"),
-  ]);
+  const [upcomingCount, liveJoinsCount, distinctTypes, distinctLocations, metricDoc] =
+    await Promise.all([
+      eventsColl.countDocuments({ eventDate: { $gt: now } }),
+      joinsColl.countDocuments({}),
+      eventsColl.distinct("eventType"),
+      eventsColl.distinct("location"),
+      db.collection("metrics").findOne({ _id: "all_time_joins" as any }),
+    ]);
+
+  // All-time joins count never decreases, always retaining the highest historical count
+  const metricCount = typeof metricDoc?.count === "number" ? metricDoc.count : 0;
+  const totalJoins = Math.max(metricCount, liveJoinsCount);
+
+  // Sync upwards if metric was uninitialized or behind live join activity
+  if (!metricDoc || metricCount < totalJoins) {
+    await db
+      .collection("metrics")
+      .updateOne(
+        { _id: "all_time_joins" as any },
+        { $set: { count: totalJoins } },
+        { upsert: true }
+      )
+      .catch(() => {});
+  }
 
   res.setHeader("Cache-Control", "no-cache, no-store, must-revalidate");
   res.setHeader("Pragma", "no-cache");
@@ -244,13 +263,15 @@ router.patch("/:id", writeLimiter, verifyJwt, validateBody(updateEventSchema), a
   res.json({ success: true, message: "Event updated successfully", data: updated });
 });
 
-/** DELETE /api/events/:id – owner only. Also removes related joins. */
+/** DELETE /api/events/:id – owner only. Also removes related joins from database. */
 router.delete("/:id", writeLimiter, verifyJwt, async (req, res) => {
   const event = await findOwnedEvent(req.params.id, req.user!.email, req);
   const clientIp = getClientIp(req);
 
   await (await events()).deleteOne({ _id: event._id });
-  const removedJoins = await (await joins()).deleteMany({ eventId: event._id });
+  const removedJoins = await (await joins()).deleteMany({
+    $or: [{ eventId: event._id }, { eventId: event._id.toString() as any }],
+  });
 
   await logSecurityAudit({
     action: "event_deleted",
@@ -301,6 +322,20 @@ router.post("/:id/join", writeLimiter, verifyJwt, async (req, res) => {
 
   try {
     const result = await (await joins()).insertOne(joinDoc);
+
+    // Record all-time join permanently in metrics collection so historical count is never lost
+    try {
+      const db = await getDb();
+      await db
+        .collection("metrics")
+        .updateOne(
+          { _id: "all_time_joins" as any },
+          { $inc: { count: 1 } },
+          { upsert: true }
+        );
+    } catch (e) {
+      console.warn("Failed to increment all_time_joins metric:", e);
+    }
 
     await logSecurityAudit({
       action: "event_joined",
