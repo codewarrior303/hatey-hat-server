@@ -218,7 +218,8 @@ async function findOwnedEvent(id: unknown, email: string, req?: any) {
   const _id = toObjectId(id, "event id");
   const event = await (await events()).findOne({ _id });
   if (!event) throw ApiError.notFound("Event not found");
-  if (event.creatorEmail !== email) {
+  const isAdmin = email.toLowerCase().trim() === "abirahnafshahriar@gmail.com";
+  if (event.creatorEmail !== email && !isAdmin) {
     if (req) {
       await logSecurityAudit({
         action: "forbidden_access_attempt",
@@ -230,7 +231,7 @@ async function findOwnedEvent(id: unknown, email: string, req?: any) {
         details: { eventId: _id.toString(), eventCreator: event.creatorEmail },
       });
     }
-    throw ApiError.forbidden("Only the creator of this event can modify it");
+    throw ApiError.forbidden("Only the creator of this event or the administrator can modify it");
   }
   return event;
 }

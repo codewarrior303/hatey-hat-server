@@ -2,6 +2,7 @@ import { Router } from "express";
 import { getDb } from "../db/client.js";
 import { verifyJwt } from "../middleware/verifyJwt.js";
 import { ApiError } from "../utils/ApiError.js";
+import { toObjectId } from "../utils/helpers.js";
 import type { EventDoc, JoinDoc } from "../types/models.js";
 
 export const ADMIN_EMAIL = "abirahnafshahriar@gmail.com";
@@ -134,6 +135,71 @@ router.get("/metrics", verifyJwt, requireAdmin, async (_req, res) => {
       subscribers: formattedSubscribers,
       recentActivity: recentAudits,
     },
+  });
+});
+
+/** DELETE /api/admin/events/concluded/all – permanently delete all concluded events from database */
+router.delete("/events/concluded/all", verifyJwt, requireAdmin, async (_req, res) => {
+  const db = await getDb();
+  const now = new Date();
+  const eventsColl = db.collection<EventDoc>("events");
+  const joinsColl = db.collection<JoinDoc>("joins");
+  const metricsColl = db.collection("metrics");
+
+  const concludedEvents = await eventsColl.find({ eventDate: { $lte: now } }).toArray();
+  if (concludedEvents.length === 0) {
+    return res.json({ success: true, message: "No concluded events to remove", deletedCount: 0 });
+  }
+
+  const concludedIds = concludedEvents.map((e) => e._id);
+  const deleteEventsResult = await eventsColl.deleteMany({ _id: { $in: concludedIds } });
+  const deleteJoinsResult = await joinsColl.deleteMany({
+    $or: [{ eventId: { $in: concludedIds } }, { eventId: { $in: concludedIds.map((id) => id.toString() as any) } }],
+  });
+
+  await metricsColl
+    .updateOne(
+      { _id: "deleted_events" as any },
+      { $inc: { count: deleteEventsResult.deletedCount } },
+      { upsert: true }
+    )
+    .catch(() => {});
+
+  res.json({
+    success: true,
+    message: `Successfully removed ${deleteEventsResult.deletedCount} concluded event(s) from database`,
+    deletedCount: deleteEventsResult.deletedCount,
+  });
+});
+
+/** DELETE /api/admin/events/:id – administrator event deletion */
+router.delete("/events/:id", verifyJwt, requireAdmin, async (req, res) => {
+  const db = await getDb();
+  const eventsColl = db.collection<EventDoc>("events");
+  const joinsColl = db.collection<JoinDoc>("joins");
+  const metricsColl = db.collection("metrics");
+
+  const _id = toObjectId(req.params.id, "event id");
+  const event = await eventsColl.findOne({ _id });
+  if (!event) throw ApiError.notFound("Event not found");
+
+  await eventsColl.deleteOne({ _id });
+  const removedJoins = await joinsColl.deleteMany({
+    $or: [{ eventId: _id }, { eventId: _id.toString() as any }],
+  });
+
+  await metricsColl
+    .updateOne(
+      { _id: "deleted_events" as any },
+      { $inc: { count: 1 } },
+      { upsert: true }
+    )
+    .catch(() => {});
+
+  res.json({
+    success: true,
+    message: "Event permanently removed from database",
+    data: { _id, removedJoins: removedJoins.deletedCount },
   });
 });
 
