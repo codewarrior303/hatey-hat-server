@@ -110,11 +110,20 @@ const seedEvents: SeedEvent[] = [
   {
     title: "Flood Relief Packing Day – Tejgaon Warehouse",
     description:
-      "Families in northern districts are recovering from seasonal floods. We are packing relief bags containing rice, lentils, oil, oral saline, sanitary pads and soap for shipment by truck. Volunteers are needed to weigh, pack, label and load bags. Lunch will be provided for all volunteers.",
-    eventType: "Other",
+      "Families in flood-affected districts are in urgent need of clean water, saline, and dry rations. We are packing relief bags containing rice, lentils, oil, water purification tablets, and soap for shipment by truck. Volunteers are needed to weigh, pack, label and load bags.",
+    eventType: "Flood & Disaster Relief",
     thumbnail: img("photo-1593113598332-cd288d649433"),
     location: "Tejgaon Industrial Area, Dhaka",
     eventDate: daysFromNow(28, 9, 30),
+  },
+  {
+    title: "Emergency Flood Rescue & Medical Aid – Feni & Noakhali",
+    description:
+      "Mobilizing community boats, life vests, and emergency doctor teams to provide emergency food supplies, oral rehydration, and basic fever/wound care to cut-off families in remote villages.",
+    eventType: "Emergency Response",
+    thumbnail: img("photo-1547082299-de196ea013d6"),
+    location: "Trunk Road & Daganbhuiyan, Feni",
+    eventDate: daysFromNow(12, 8),
   },
 ];
 
