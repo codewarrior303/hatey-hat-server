@@ -9,6 +9,8 @@ export interface SecurityAuditEntry {
     | "event_joined"
     | "forbidden_access_attempt"
     | "rate_limit_exceeded"
+    | "ip_blocked"
+    | "ip_blocked_rejected"
     | "unauthorized_token";
   ip: string;
   userId?: string | null;

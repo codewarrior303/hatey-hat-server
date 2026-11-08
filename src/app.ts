@@ -5,6 +5,7 @@ import helmet from "helmet";
 import { env } from "./config/env.js";
 import { errorHandler, notFoundHandler } from "./middleware/errorHandler.js";
 import { apiLimiter } from "./middleware/rateLimiter.js";
+import { ipBlockGuard } from "./middleware/ipBlockFirewall.js";
 import { getDb } from "./db/client.js";
 import eventsRouter from "./routes/events.routes.js";
 import joinsRouter from "./routes/joins.routes.js";
@@ -64,6 +65,9 @@ app.use(
 
 // Body parsing with 100kb limit
 app.use(express.json({ limit: "100kb" }));
+
+// Global IP Blocking Firewall (rejects malicious blocked IPs immediately)
+app.use(ipBlockGuard);
 
 // Distributed MongoDB-backed API rate limiter
 app.use(apiLimiter);

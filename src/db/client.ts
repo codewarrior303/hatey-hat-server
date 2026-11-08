@@ -43,6 +43,9 @@ async function ensureIndexes(db: Db) {
       // Newsletter subscribers indexes
       db.collection("subscribers").createIndex({ email: 1 }, { unique: true, name: "unique_subscriber_email" }),
       db.collection("subscribers").createIndex({ status: 1 }, { name: "idx_subscribers_status" }),
+
+      // Blocked IPs TTL index (automatically releases temporary IP blocks upon expiry)
+      db.collection("blocked_ips").createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0, name: "ttl_blocked_ips" }),
     ]);
     cache.indexesReady = true;
   } catch (err) {

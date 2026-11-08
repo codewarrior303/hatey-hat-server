@@ -1,6 +1,7 @@
 import type { Request, Response, NextFunction, RequestHandler } from "express";
 import { getDb } from "../db/client.js";
 import { logSecurityAudit } from "../utils/auditLogger.js";
+import { recordIpViolation } from "./ipBlockFirewall.js";
 
 interface MongoRateLimiterOptions {
   windowMs: number;
@@ -71,6 +72,22 @@ export function createMongoRateLimiter(options: MongoRateLimiterOptions): Reques
           method: req.method,
           details: { limit: max, windowMs, currentCount },
         }).catch(() => {});
+
+        // Record violation and trigger automated IP block if repeated requests detected
+        const wasBlocked = await recordIpViolation(clientIp, keyPrefix, req.originalUrl, {
+          limit: max,
+          currentCount,
+        });
+
+        if (wasBlocked) {
+          res.setHeader("X-IP-Blocked", "true");
+          return res.status(429).json({
+            success: false,
+            error: "IP_TEMPORARILY_BLOCKED",
+            message: "Too many repeated requests. Your IP address has been temporarily blocked for security reasons.",
+            retryAfter: 900,
+          });
+        }
 
         return res.status(429).json({
           success: false,
