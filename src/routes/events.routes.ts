@@ -45,7 +45,10 @@ router.get(
   async (req, res) => {
     const query = listEventsQuerySchema.parse(req.query);
 
-    const filter: Filter<EventDoc> = { eventDate: { $gt: new Date() } };
+    // Keep events active and visible throughout the day of the event (last 24 hours)
+    // so ongoing drives and same-day initiatives don't vanish the moment midnight strikes
+    const activeThreshold = new Date(Date.now() - 24 * 60 * 60 * 1000);
+    const filter: Filter<EventDoc> = { eventDate: { $gte: activeThreshold } };
     if (query.type) filter.eventType = query.type;
     if (query.search) {
       const pattern = new RegExp(escapeRegex(query.search), "i");
