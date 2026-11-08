@@ -50,12 +50,22 @@ router.get("/status", optionalVerifyJwt, async (req, res, next) => {
 
 /**
  * POST /api/subscribers
- * Subscribe the currently authenticated user to the community newsletter.
- * Enforces authentication: only logged-in users can subscribe.
+ * Subscribe the currently authenticated user (or provided email) to the community newsletter.
  */
-router.post("/", verifyJwt, async (req, res, next) => {
+router.post("/", optionalVerifyJwt, async (req, res, next) => {
   try {
-    const userEmail = req.user!.email.toLowerCase();
+    const rawEmail =
+      req.user?.email ||
+      (typeof req.body?.email === "string" ? req.body.email : "");
+    const userEmail = rawEmail.toLowerCase().trim();
+
+    if (!userEmail) {
+      return res.status(400).json({
+        success: false,
+        message: "Email address is required to subscribe.",
+      });
+    }
+
     const db = await getDb();
     const collection = db.collection("subscribers");
 
@@ -72,8 +82,8 @@ router.post("/", verifyJwt, async (req, res, next) => {
 
     const updateDoc = {
       email: userEmail,
-      userId: req.user!.id,
-      userName: req.user!.name,
+      userId: req.user?.id || existing?.userId || null,
+      userName: req.user?.name || existing?.userName || userEmail.split("@")[0],
       status: "subscribed",
       subscribedAt: new Date(),
       unsubscribedAt: null,
