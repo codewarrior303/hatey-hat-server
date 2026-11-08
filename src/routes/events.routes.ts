@@ -323,21 +323,20 @@ router.post("/:id/join", writeLimiter, verifyJwt, async (req, res) => {
   try {
     const result = await (await joins()).insertOne(joinDoc);
 
-    // Record all-time join permanently in metrics collection so historical count is never lost
-    try {
-      const db = await getDb();
-      await db
-        .collection("metrics")
-        .updateOne(
-          { _id: "all_time_joins" as any },
-          { $inc: { count: 1 } },
-          { upsert: true }
-        );
-    } catch (e) {
-      console.warn("Failed to increment all_time_joins metric:", e);
-    }
+    // Run metrics increment and audit logging asynchronously in the background so HTTP response is instant
+    getDb()
+      .then((db) => {
+        db.collection("metrics")
+          .updateOne(
+            { _id: "all_time_joins" as any },
+            { $inc: { count: 1 } },
+            { upsert: true }
+          )
+          .catch(() => {});
+      })
+      .catch(() => {});
 
-    await logSecurityAudit({
+    logSecurityAudit({
       action: "event_joined",
       ip: clientIp,
       userId: user.id,
@@ -345,9 +344,13 @@ router.post("/:id/join", writeLimiter, verifyJwt, async (req, res) => {
       path: req.originalUrl,
       method: req.method,
       details: { eventId: _id.toString(), eventTitle: event.title },
-    });
+    }).catch(() => {});
 
-    res.status(201).json({ success: true, message: "Joined event successfully", data: { ...joinDoc, _id: result.insertedId } });
+    res.status(201).json({
+      success: true,
+      message: "Joined event successfully",
+      data: { ...joinDoc, _id: result.insertedId },
+    });
   } catch (error: any) {
     if (error?.code === 11000) throw ApiError.conflict("You have already joined this event");
     throw error;
