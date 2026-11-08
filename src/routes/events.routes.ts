@@ -122,7 +122,13 @@ router.get("/stats/summary", statsLimiter, async (_req, res) => {
 /** GET /api/events/my – events created by the logged-in user. Must be declared before /:id. */
 router.get("/my", verifyJwt, async (req, res) => {
   const user = req.user!;
-  const data = await (await events()).find({ creatorEmail: user.email }).sort({ eventDate: 1 }).toArray();
+  res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, private");
+  const data = await (await events())
+    .find({
+      creatorEmail: { $regex: new RegExp(`^${user.email.trim()}$`, "i") },
+    })
+    .sort({ eventDate: 1 })
+    .toArray();
   res.json({ success: true, count: data.length, data });
 });
 
