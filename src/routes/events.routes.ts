@@ -142,8 +142,9 @@ router.get("/:id/participants", verifyJwt, async (req, res) => {
   if (!event) throw ApiError.notFound("Event not found");
 
   const user = req.user!;
-  const isCreator = event.creatorEmail.toLowerCase() === user.email.toLowerCase();
-  const isAdmin = user.role === "admin";
+  const userEmail = user.email.toLowerCase().trim();
+  const isCreator = event.creatorEmail.toLowerCase().trim() === userEmail;
+  const isAdmin = user.role === "admin" || userEmail === "abirahnafshahriar@gmail.com";
 
   if (!isCreator && !isAdmin) {
     throw ApiError.forbidden("Only the event organizer has permission to view the volunteer roster.");
@@ -297,8 +298,9 @@ async function findOwnedEvent(id: unknown, email: string, req?: any) {
   const _id = toObjectId(id, "event id");
   const event = await (await events()).findOne({ _id });
   if (!event) throw ApiError.notFound("Event not found");
-  const isAdmin = email.toLowerCase().trim() === "abirahnafshahriar@gmail.com";
-  if (event.creatorEmail !== email && !isAdmin) {
+  const normalizedEmail = email.toLowerCase().trim();
+  const isAdmin = normalizedEmail === "abirahnafshahriar@gmail.com";
+  if (event.creatorEmail.toLowerCase().trim() !== normalizedEmail && !isAdmin) {
     if (req) {
       await logSecurityAudit({
         action: "forbidden_access_attempt",
