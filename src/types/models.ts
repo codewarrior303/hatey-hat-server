@@ -3,6 +3,7 @@ import type { EventType } from "../validators/event.validator.js";
 
 export interface EventDoc {
   _id?: ObjectId;
+  slug?: string;
   title: string;
   description: string;
   eventType: EventType;
@@ -11,6 +12,8 @@ export interface EventDoc {
   eventDate: Date;
   creatorEmail: string;
   creatorName: string;
+  creatorPhone?: string;
+  organization?: string;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -18,6 +21,7 @@ export interface EventDoc {
 export interface JoinDoc {
   _id?: ObjectId;
   eventId: ObjectId;
+  eventSlug?: string;
   eventTitle: string;
   eventDate: Date;
   eventThumbnail: string;
@@ -36,6 +40,35 @@ export interface CancellationRecord {
   reason: string;
 }
 
+export type NotificationType =
+  | "event_cancelled"
+  | "event_reminder_24h"
+  | "event_reminder_12h"
+  | "event_reminder_1h"
+  | "appeal_submitted"
+  | "appeal_approved"
+  | "appeal_rejected"
+  | "account_unbanned";
+
+export interface NotificationDoc {
+  _id?: ObjectId;
+  userEmail: string;
+  userName?: string;
+  type: NotificationType;
+  title: string;
+  message: string;
+  eventId?: string;
+  eventTitle?: string;
+  eventDate?: Date;
+  eventLocation?: string;
+  eventThumbnail?: string;
+  cancellationReason?: string;
+  organizerName?: string;
+  organizerEmail?: string;
+  isRead: boolean;
+  createdAt: Date;
+}
+
 export interface OrganizerStrikeDoc {
   _id?: ObjectId;
   userEmail: string;
@@ -44,6 +77,8 @@ export interface OrganizerStrikeDoc {
   earlyCancellations: number;
   probationStrikes: number;
   cancellationHistory: CancellationRecord[];
+  allTimeConcluded?: number;
+  concludedSinceProbation?: number;
   appealRequest?: {
     message: string;
     requestedAt: Date;
@@ -53,7 +88,11 @@ export interface OrganizerStrikeDoc {
   } | null;
   unlockedAt?: Date;
   unlockedBy?: string;
+  probationBaseRating?: number;
+  probationWaitUntil?: Date;
+  probationEarlyApproved?: boolean;
   bannedAt?: Date;
+  hasTwoMonthBanHistory?: boolean;
   createdAt: Date;
   updatedAt: Date;
 }

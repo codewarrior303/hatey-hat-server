@@ -24,10 +24,12 @@ const futureDate = z.coerce
 const httpUrl = z
   .string({ error: "Thumbnail URL is required" })
   .trim()
-  .url("Thumbnail must be a valid URL")
+  .min(1, "Thumbnail is required")
   .refine(
-    (value) => /^https?:\/\//i.test(value) && !/^(javascript|data|vbscript|file):/i.test(value),
-    "Thumbnail must start with http:// or https://"
+    (value) =>
+      (/^https?:\/\//i.test(value) || /^\/api\/upload\/image\/[a-f0-9]{24}$/i.test(value)) &&
+      !/^(javascript|data|vbscript|file):/i.test(value),
+    "Thumbnail must start with http://, https://, or /api/upload/image/"
   )
   .max(1000, "Thumbnail URL is too long");
 
@@ -50,6 +52,23 @@ export const createEventSchema = z
       .trim()
       .min(3, "Location must be at least 3 characters")
       .max(160, "Location must be at most 160 characters"),
+    organization: z
+      .string()
+      .trim()
+      .max(120, "Organization name must be at most 120 characters")
+      .optional(),
+    creatorPhone: z
+      .string({ error: "Contact phone number is required" })
+      .trim()
+      .transform((val) => val.replace(/[\s-]/g, ""))
+      .pipe(
+        z
+          .string()
+          .regex(
+            /^\+8801[3-9]\d{8}$/,
+            "Must be a valid 10-digit Bangladesh phone number"
+          )
+      ),
     eventDate: futureDate,
   })
   .strict();

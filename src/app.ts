@@ -6,12 +6,15 @@ import { env } from "./config/env.js";
 import { errorHandler, notFoundHandler } from "./middleware/errorHandler.js";
 import { apiLimiter } from "./middleware/rateLimiter.js";
 import { ipBlockGuard } from "./middleware/ipBlockFirewall.js";
+import { compressionMiddleware } from "./middleware/compression.js";
 import { getDb } from "./db/client.js";
 import eventsRouter from "./routes/events.routes.js";
 import joinsRouter from "./routes/joins.routes.js";
 import subscribersRouter from "./routes/subscribers.routes.js";
 import adminRouter from "./routes/admin.routes.js";
 import organizersRouter from "./routes/organizers.routes.js";
+import uploadRouter from "./routes/upload.routes.js";
+import notificationsRouter from "./routes/notifications.routes.js";
 
 const app = express();
 
@@ -34,6 +37,9 @@ app.use(
     referrerPolicy: { policy: "strict-origin-when-cross-origin" },
   }),
 );
+
+// High-performance gzip/deflate response compression for 10M+ scale
+app.use(compressionMiddleware);
 
 // Request ID and structured request logger (never prints passwords, cookies, or tokens)
 app.use((req, res, next) => {
@@ -59,12 +65,15 @@ app.use(
       return callback(null, false);
     },
     methods: ["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
-    allowedHeaders: ["Content-Type", "Authorization", "X-Request-Id"],
+    allowedHeaders: ["Content-Type", "Authorization", "X-Request-Id", "X-Session-Token", "x-session-token"],
     maxAge: 600,
   }),
 );
 
-// Body parsing with 100kb limit
+// Custom high-limit parser for image uploads (up to 10MB)
+app.use("/api/upload", express.json({ limit: "10mb" }), uploadRouter);
+
+// Body parsing with 100kb limit for all other routes
 app.use(express.json({ limit: "100kb" }));
 
 // Global IP Blocking Firewall (rejects malicious blocked IPs immediately)
@@ -98,6 +107,7 @@ app.use("/api/events", eventsRouter);
 app.use("/api/joins", joinsRouter);
 app.use("/api/subscribers", subscribersRouter);
 app.use("/api/organizers", organizersRouter);
+app.use("/api/notifications", notificationsRouter);
 app.use("/api/admin", adminRouter);
 
 app.use(notFoundHandler);

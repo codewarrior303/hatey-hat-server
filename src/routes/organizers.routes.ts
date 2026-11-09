@@ -6,6 +6,7 @@ import {
   getOrganizerStatus,
   submitOrganizerAppeal,
 } from "../services/organizerStrike.service.js";
+import { createAppealNotificationForAdmin } from "../services/notificationService.js";
 
 const router = Router();
 
@@ -39,6 +40,16 @@ router.post("/appeal", writeLimiter, verifyJwt, async (req, res) => {
       user.name || "Organizer",
       message
     );
+
+    // Notify platform administrator about the newly submitted appeal
+    await createAppealNotificationForAdmin({
+      organizerEmail: user.email,
+      organizerName: user.name || "Organizer",
+      appealMessage: message,
+    }).catch((notifErr) => {
+      console.error("Failed to create admin appeal notification:", notifErr);
+    });
+
     res.json({
       success: true,
       message: "Your appeal has been submitted for administrative review.",

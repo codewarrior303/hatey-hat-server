@@ -14,6 +14,27 @@ export function escapeRegex(value: string) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
+/** Capitalizes the first letter of a string while preserving the rest */
+export function capitalizeFirst(value: string | null | undefined): string {
+  if (!value || typeof value !== "string") return "";
+  const trimmed = value.trim();
+  if (!trimmed) return "";
+  return trimmed.charAt(0).toUpperCase() + trimmed.slice(1);
+}
+
+/** Converts a title to a clean, URL-safe slug supporting English and Bengali characters */
+export function slugify(text: string): string {
+  return text
+    .toString()
+    .toLowerCase()
+    .trim()
+    .replace(/\s+/g, "-")
+    .replace(/[^\w\u0980-\u09FF-]+/g, "")
+    .replace(/--+/g, "-")
+    .replace(/^-+/, "")
+    .replace(/-+$/, "");
+}
+
 /** Upgrades image URLs (Unsplash, Google, Pexels, Cloudinary, Imgur, Wikimedia, etc.) to 2K/4K resolution */
 export function upgradeToHighResUrl(url: string | null | undefined): string {
   if (!url || typeof url !== "string") return "";

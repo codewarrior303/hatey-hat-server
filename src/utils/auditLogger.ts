@@ -13,7 +13,10 @@ export interface SecurityAuditEntry {
     | "ip_blocked_rejected"
     | "unauthorized_token"
     | "organizer_appeal_approved"
-    | "organizer_appeal_rejected";
+    | "organizer_appeal_rejected"
+    | "organizer_unbanned"
+    | "organizer_auto_banned"
+    | "organizer_auto_unbanned";
   ip: string;
   userId?: string | null;
   userEmail?: string | null;

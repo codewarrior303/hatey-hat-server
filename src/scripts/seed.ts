@@ -39,7 +39,7 @@ const seedEvents: SeedEvent[] = [
     title: "Blanket Distribution for the Needy – Mohammadpur",
     description:
       "Together with local mosque committees and youth clubs, we are handing out 500 thick blankets to elderly people, day labourers and street-dwelling families around Mohammadpur Town Hall and Beribadh. Volunteers will verify lists, keep queues orderly and help carry blankets to people who cannot walk to the distribution point.",
-    eventType: "Donation",
+    eventType: "Winter Relief",
     thumbnail: img("photo-1607962837359-5e7e89f86776"),
     location: "Mohammadpur Town Hall, Dhaka",
     eventDate: daysFromNow(6, 19),

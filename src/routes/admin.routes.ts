@@ -5,12 +5,18 @@ import { adminLimiter, getClientIp } from "../middleware/rateLimiter.js";
 import { logSecurityAudit } from "../utils/auditLogger.js";
 import { ApiError } from "../utils/ApiError.js";
 import { toObjectId } from "../utils/helpers.js";
+import {
+  createCancellationNotifications,
+  createAppealDecisionNotification,
+  createUnbanNotification,
+} from "../services/notificationService.js";
 import type { EventDoc, JoinDoc } from "../types/models.js";
 import { invalidatePublicStatsCache } from "./events.routes.js";
 import {
   getAllOrganizerAppeals,
   approveOrganizerAppeal,
   rejectOrganizerAppeal,
+  unbanOrganizer,
 } from "../services/organizerStrike.service.js";
 
 export const ADMIN_EMAIL = "abirahnafshahriar@gmail.com";
@@ -231,6 +237,13 @@ router.delete("/events/:id", verifyJwt, requireAdmin, async (req, res) => {
   const event = await eventsColl.findOne({ _id });
   if (!event) throw ApiError.notFound("Event not found");
 
+  // Notify registered participants of administrative event deletion
+  await createCancellationNotifications({
+    event,
+    reason: "Initiative cancelled by platform administration.",
+    cancelledByEmail: req.user!.email,
+  });
+
   await eventsColl.deleteOne({ _id });
   const removedJoins = await joinsColl.deleteMany({
     $or: [{ eventId: _id }, { eventId: _id.toString() as any }],
@@ -278,6 +291,16 @@ router.post("/appeals/:email/approve", verifyJwt, requireAdmin, async (req, res)
     details: { targetEmail, note },
   });
 
+  // Notify organizer about reinstatement into probation
+  await createAppealDecisionNotification({
+    organizerEmail: targetEmail,
+    organizerName: (result as any)?.userName || targetEmail.split("@")[0],
+    decision: "approved",
+    adminEmail,
+  }).catch((notifErr) => {
+    console.error("Failed to create appeal approval notification:", notifErr);
+  });
+
   res.json({
     success: true,
     message: `Organizer ${targetEmail} reinstated on probation (2 strikes before permanent ban).`,
@@ -303,9 +326,53 @@ router.post("/appeals/:email/reject", verifyJwt, requireAdmin, async (req, res) 
     details: { targetEmail, note },
   });
 
+  // Notify organizer about appeal rejection
+  await createAppealDecisionNotification({
+    organizerEmail: targetEmail,
+    organizerName: (result as any)?.userName || targetEmail.split("@")[0],
+    decision: "rejected",
+    adminEmail,
+  }).catch((notifErr) => {
+    console.error("Failed to create appeal rejection notification:", notifErr);
+  });
+
   res.json({
     success: true,
     message: `Organizer ${targetEmail} appeal marked as rejected.`,
+    data: result,
+  });
+});
+
+/** POST /api/admin/appeals/:email/unban - unban a permanently banned organizer */
+router.post("/appeals/:email/unban", verifyJwt, requireAdmin, async (req, res) => {
+  const paramEmail = String(req.params.email || "");
+  const targetEmail = decodeURIComponent(paramEmail);
+  const note = typeof req.body?.note === "string" ? req.body.note : undefined;
+  const adminEmail = req.user!.email;
+
+  const result = await unbanOrganizer(targetEmail, adminEmail, note);
+  await logSecurityAudit({
+    action: "organizer_unbanned",
+    ip: getClientIp(req),
+    userId: req.user!.id,
+    userEmail: adminEmail,
+    path: req.originalUrl,
+    method: req.method,
+    details: { targetEmail, note },
+  });
+
+  // Notify organizer about account unban
+  await createUnbanNotification({
+    organizerEmail: targetEmail,
+    organizerName: (result as any)?.userName || targetEmail.split("@")[0],
+    adminEmail,
+  }).catch((notifErr) => {
+    console.error("Failed to create unban notification:", notifErr);
+  });
+
+  res.json({
+    success: true,
+    message: `Organizer ${targetEmail} has been unbanned and restored on probation.`,
     data: result,
   });
 });

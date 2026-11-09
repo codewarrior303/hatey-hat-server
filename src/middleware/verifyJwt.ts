@@ -1,6 +1,8 @@
 import type { RequestHandler } from "express";
 import { createRemoteJWKSet, jwtVerify, type JWTPayload } from "jose";
+import { ObjectId } from "mongodb";
 import { env } from "../config/env.js";
+import { getDb } from "../db/client.js";
 import { ApiError } from "../utils/ApiError.js";
 import { logSecurityAudit } from "../utils/auditLogger.js";
 import { getClientIp } from "./rateLimiter.js";
@@ -48,7 +50,10 @@ export const verifyJwt: RequestHandler = async (req, res, next) => {
   res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, private");
   res.setHeader("Pragma", "no-cache");
 
-  const header = req.headers.authorization;
+  let header = req.headers.authorization;
+  if (!header && req.headers["x-session-token"]) {
+    header = `Bearer ${req.headers["x-session-token"]}`;
+  }
   const clientIp = getClientIp(req);
 
   if (!header?.startsWith("Bearer ")) {
@@ -86,8 +91,35 @@ export const verifyJwt: RequestHandler = async (req, res, next) => {
       role: (payload as any).role || undefined,
     };
 
-    next();
+    return next();
   } catch (error) {
+    // Database session fallback for active Better-Auth sessions
+    try {
+      const db = await getDb();
+      const session = await db.collection("session").findOne({ token });
+      if (session && new Date(session.expiresAt) > new Date()) {
+        const userId = session.userId;
+        const user = await db.collection("user").findOne({
+          $or: [
+            { id: userId },
+            ...(ObjectId.isValid(userId) ? [{ _id: new ObjectId(userId) }] : []),
+          ],
+        });
+        if (user && user.email) {
+          req.user = {
+            id: user.id || user._id?.toString() || userId,
+            email: user.email.toLowerCase(),
+            name: user.name || user.email.split("@")[0],
+            image: user.image ?? null,
+            role: user.role,
+          };
+          return next();
+        }
+      }
+    } catch {
+      // Continue to normal error handling
+    }
+
     const code = (error as { code?: string }).code;
     let message = "Invalid or untrusted access token";
 

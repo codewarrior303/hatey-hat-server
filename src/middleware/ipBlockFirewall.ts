@@ -13,12 +13,71 @@ const VIOLATION_WINDOW_MS = 10 * 60 * 1000; // 10 minutes sliding violation wind
 const DEFAULT_BLOCK_MINUTES = 15; // 15 minutes temporary IP block
 
 /**
+ * Loopback / local development and administrator IPs are whitelisted and never blocked.
+ */
+export function isWhitelistedIp(ip: string): boolean {
+  return (
+    ip === "127.0.0.1" ||
+    ip === "::1" ||
+    ip === "::ffff:127.0.0.1" ||
+    ip === "localhost" ||
+    ip.startsWith("127.") ||
+    process.env.NODE_ENV !== "production"
+  );
+}
+
+// Auto-clean any accidental loopback blocks from DB
+getDb()
+  .then((db) => {
+    db.collection("blocked_ips")
+      .deleteMany({
+        $or: [
+          { _id: { $in: ["127.0.0.1", "::1", "::ffff:127.0.0.1", "localhost"] as any } },
+          { ip: { $in: ["127.0.0.1", "::1", "::ffff:127.0.0.1", "localhost"] } },
+        ],
+      })
+      .catch(() => {});
+  })
+  .catch(() => {});
+
+// High-speed synchronized cache: holds active blocked IPs in RAM to avoid 10M+ daily DB queries
+let hasInitialSync = false;
+async function syncBlockedIpsFromDb() {
+  try {
+    const db = await getDb();
+    const activeBlocks = await db
+      .collection("blocked_ips")
+      .find({ expiresAt: { $gt: new Date() } })
+      .toArray();
+    const now = Date.now();
+    for (const doc of activeBlocks) {
+      if (doc._id && doc.expiresAt) {
+        const exp = new Date(doc.expiresAt).getTime();
+        if (exp > now) {
+          blockedIpsMemoryCache.set(String(doc._id), exp);
+        }
+      }
+    }
+    hasInitialSync = true;
+  } catch {}
+}
+
+// Background sync every 30 seconds
+syncBlockedIpsFromDb();
+setInterval(syncBlockedIpsFromDb, 30000).unref();
+
+/**
  * Checks whether an IP address is currently blocked.
- * Performs dual-layer check: in-memory fast cache first, MongoDB secondary check.
+ * Performs dual-layer check: in-memory fast cache first, avoiding DB reads for non-blocked users.
  */
 export async function isIpBlocked(
   ip: string
 ): Promise<{ blocked: boolean; expiresAt?: Date; remainingSeconds?: number }> {
+  // Whitelisted IPs are never blocked
+  if (isWhitelistedIp(ip)) {
+    return { blocked: false };
+  }
+
   const now = Date.now();
 
   // 1. Layer 1: In-memory cache (instant 0ms lookup)
@@ -32,7 +91,12 @@ export async function isIpBlocked(
     blockedIpsMemoryCache.delete(ip);
   }
 
-  // 2. Layer 2: MongoDB check (with fail-open error boundary)
+  // Fast path: if sync is active, unblocked IPs exit immediately with 0 DB reads
+  if (hasInitialSync) {
+    return { blocked: false };
+  }
+
+  // 2. Layer 2: MongoDB check (fallback during cold-start before initial sync completes)
   try {
     const db = await getDb();
     const doc = await db.collection("blocked_ips").findOne({ _id: ip as any });
@@ -61,6 +125,9 @@ export async function blockIp(
   reason = "Too many requests. Automated security block.",
   details?: Record<string, unknown>
 ): Promise<void> {
+  if (isWhitelistedIp(ip)) {
+    return;
+  }
   const now = Date.now();
   const expiresAtMs = now + durationMinutes * 60 * 1000;
   const expiresAt = new Date(expiresAtMs);
@@ -114,6 +181,9 @@ export async function recordIpViolation(
   path?: string,
   details?: Record<string, unknown>
 ): Promise<boolean> {
+  if (isWhitelistedIp(ip)) {
+    return false;
+  }
   const now = Date.now();
   const record = ipViolations.get(ip);
 
@@ -149,6 +219,10 @@ export async function recordIpViolation(
  */
 export const ipBlockGuard: RequestHandler = async (req: Request, res: Response, next: NextFunction) => {
   const clientIp = getClientIp(req);
+
+  if (isWhitelistedIp(clientIp)) {
+    return next();
+  }
 
   const status = await isIpBlocked(clientIp);
   if (status.blocked) {

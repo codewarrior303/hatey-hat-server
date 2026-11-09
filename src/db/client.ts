@@ -46,6 +46,17 @@ async function ensureIndexes(db: Db) {
 
       // Blocked IPs TTL index (automatically releases temporary IP blocks upon expiry)
       db.collection("blocked_ips").createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0, name: "ttl_blocked_ips" }),
+
+      // Notifications indexes (fast lookup by user and creation time)
+      db.collection("notifications").createIndex({ userEmail: 1, createdAt: -1 }, { name: "idx_notifications_user_date" }),
+      db.collection("notifications").createIndex(
+        { userEmail: 1, eventId: 1, type: 1 },
+        { name: "idx_notifications_user_event_type" }
+      ),
+
+      // Organizer strikes & probation indexes
+      db.collection("organizer_strikes").createIndex({ userEmail: 1 }, { unique: true, name: "unique_organizer_strike_email" }),
+      db.collection("organizer_strikes").createIndex({ stage: 1 }, { name: "idx_organizer_strikes_stage" }),
     ]);
     cache.indexesReady = true;
   } catch (err) {
@@ -57,11 +68,12 @@ export async function getDb(): Promise<Db> {
   return dbCircuitBreaker.execute(async () => {
     if (!cache.promise) {
       const client = new MongoClient(env.mongoUri, {
-        maxPoolSize: 20,
-        minPoolSize: 2,
+        maxPoolSize: 100,
+        minPoolSize: 10,
         maxIdleTimeMS: 30000,
-        connectTimeoutMS: 5000,
-        socketTimeoutMS: 15000,
+        waitQueueTimeoutMS: 10000,
+        connectTimeoutMS: 10000,
+        socketTimeoutMS: 20000,
         serverSelectionTimeoutMS: 5000,
       });
       cache.promise = client.connect().then((connected) => {
