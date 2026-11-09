@@ -27,3 +27,33 @@ export interface JoinDoc {
   userName: string;
   joinedAt: Date;
 }
+
+export interface CancellationRecord {
+  eventId: string;
+  eventTitle: string;
+  eventDate: Date;
+  cancelledAt: Date;
+  reason: string;
+}
+
+export interface OrganizerStrikeDoc {
+  _id?: ObjectId;
+  userEmail: string;
+  userName?: string;
+  stage: "normal" | "suspended" | "probation" | "permanently_banned";
+  earlyCancellations: number;
+  probationStrikes: number;
+  cancellationHistory: CancellationRecord[];
+  appealRequest?: {
+    message: string;
+    requestedAt: Date;
+    status: "pending" | "approved" | "rejected";
+    reviewedAt?: Date;
+    reviewNote?: string;
+  } | null;
+  unlockedAt?: Date;
+  unlockedBy?: string;
+  bannedAt?: Date;
+  createdAt: Date;
+  updatedAt: Date;
+}

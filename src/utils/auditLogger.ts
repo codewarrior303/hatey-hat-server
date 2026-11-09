@@ -11,7 +11,9 @@ export interface SecurityAuditEntry {
     | "rate_limit_exceeded"
     | "ip_blocked"
     | "ip_blocked_rejected"
-    | "unauthorized_token";
+    | "unauthorized_token"
+    | "organizer_appeal_approved"
+    | "organizer_appeal_rejected";
   ip: string;
   userId?: string | null;
   userEmail?: string | null;

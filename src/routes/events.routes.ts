@@ -10,6 +10,10 @@ import { logSecurityAudit } from "../utils/auditLogger.js";
 import { invalidateAdminMetricsCache } from "./admin.routes.js";
 import type { EventDoc, JoinDoc } from "../types/models.js";
 import {
+  getOrganizerStatus,
+  recordOrganizerEarlyCancellation,
+} from "../services/organizerStrike.service.js";
+import {
   createEventSchema,
   listEventsQuerySchema,
   updateEventSchema,
@@ -251,6 +255,19 @@ router.post("/", writeLimiter, verifyJwt, validateBody(createEventSchema), async
   const now = new Date();
   const clientIp = getClientIp(req);
 
+  // Check organizer eligibility & strikes
+  const status = await getOrganizerStatus(user.email);
+  if (!status.canCreate) {
+    if (status.stage === "permanently_banned") {
+      throw ApiError.forbidden(
+        "Your account has been permanently prohibited from organizing initiatives due to repeated policy violations after reinstatement."
+      );
+    }
+    throw ApiError.forbidden(
+      "Your event creation privileges are currently suspended due to repeated cancellations before conclusion. Please submit an appeal to the administrator."
+    );
+  }
+
   // Enforce conflict protection: prevent multiple events with same category and location on the same day
   await checkEventSchedulingConflict(body.eventType, body.location, body.eventDate);
 
@@ -368,6 +385,27 @@ router.delete("/:id", writeLimiter, verifyJwt, async (req, res) => {
   const event = await findOwnedEvent(req.params.id, req.user!.email, req);
   const clientIp = getClientIp(req);
 
+  const isCreator = event.creatorEmail.toLowerCase().trim() === req.user!.email.toLowerCase().trim();
+  const isUnconcluded = new Date(event.eventDate).getTime() > Date.now();
+  let strikeStatus = null;
+
+  if (isCreator && isUnconcluded) {
+    const reason = typeof req.body?.reason === "string" ? req.body.reason.trim() : "";
+    if (reason.length < 5) {
+      throw ApiError.badRequest(
+        "A cancellation reason (at least 5 characters) is required when deleting an active initiative before conclusion."
+      );
+    }
+    strikeStatus = await recordOrganizerEarlyCancellation({
+      userEmail: req.user!.email,
+      userName: req.user!.name,
+      eventId: event._id.toString(),
+      eventTitle: event.title,
+      eventDate: event.eventDate,
+      reason,
+    });
+  }
+
   await (await events()).deleteOne({ _id: event._id });
   const removedJoins = await (await joins()).deleteMany({
     $or: [{ eventId: event._id }, { eventId: event._id.toString() as any }],
@@ -393,7 +431,12 @@ router.delete("/:id", writeLimiter, verifyJwt, async (req, res) => {
     userEmail: req.user!.email,
     path: req.originalUrl,
     method: req.method,
-    details: { eventId: event._id.toString(), removedJoins: removedJoins.deletedCount },
+    details: {
+      eventId: event._id.toString(),
+      removedJoins: removedJoins.deletedCount,
+      wasUnconcluded: isUnconcluded,
+      strikeStatus: strikeStatus ? strikeStatus.stage : "exempt",
+    },
   });
 
   invalidateAdminMetricsCache();
@@ -402,7 +445,7 @@ router.delete("/:id", writeLimiter, verifyJwt, async (req, res) => {
   res.json({
     success: true,
     message: "Event deleted successfully",
-    data: { _id: event._id, removedJoins: removedJoins.deletedCount },
+    data: { _id: event._id, removedJoins: removedJoins.deletedCount, strikeStatus },
   });
 });
 

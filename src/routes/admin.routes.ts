@@ -7,6 +7,11 @@ import { ApiError } from "../utils/ApiError.js";
 import { toObjectId } from "../utils/helpers.js";
 import type { EventDoc, JoinDoc } from "../types/models.js";
 import { invalidatePublicStatsCache } from "./events.routes.js";
+import {
+  getAllOrganizerAppeals,
+  approveOrganizerAppeal,
+  rejectOrganizerAppeal,
+} from "../services/organizerStrike.service.js";
 
 export const ADMIN_EMAIL = "abirahnafshahriar@gmail.com";
 
@@ -246,6 +251,62 @@ router.delete("/events/:id", verifyJwt, requireAdmin, async (req, res) => {
     success: true,
     message: "Event permanently removed from database",
     data: { _id, removedJoins: removedJoins.deletedCount },
+  });
+});
+
+/** GET /api/admin/appeals - list all organizer appeals & strike records */
+router.get("/appeals", verifyJwt, requireAdmin, async (_req, res) => {
+  const appeals = await getAllOrganizerAppeals();
+  res.json({ success: true, count: appeals.length, data: appeals });
+});
+
+/** POST /api/admin/appeals/:email/approve - reinstate organizer into probation */
+router.post("/appeals/:email/approve", verifyJwt, requireAdmin, async (req, res) => {
+  const paramEmail = String(req.params.email || "");
+  const targetEmail = decodeURIComponent(paramEmail);
+  const note = typeof req.body?.note === "string" ? req.body.note : undefined;
+  const adminEmail = req.user!.email;
+
+  const result = await approveOrganizerAppeal(targetEmail, adminEmail, note);
+  await logSecurityAudit({
+    action: "organizer_appeal_approved",
+    ip: getClientIp(req),
+    userId: req.user!.id,
+    userEmail: adminEmail,
+    path: req.originalUrl,
+    method: req.method,
+    details: { targetEmail, note },
+  });
+
+  res.json({
+    success: true,
+    message: `Organizer ${targetEmail} reinstated on probation (2 strikes before permanent ban).`,
+    data: result,
+  });
+});
+
+/** POST /api/admin/appeals/:email/reject - reject appeal */
+router.post("/appeals/:email/reject", verifyJwt, requireAdmin, async (req, res) => {
+  const paramEmail = String(req.params.email || "");
+  const targetEmail = decodeURIComponent(paramEmail);
+  const note = typeof req.body?.note === "string" ? req.body.note : undefined;
+  const adminEmail = req.user!.email;
+
+  const result = await rejectOrganizerAppeal(targetEmail, adminEmail, note);
+  await logSecurityAudit({
+    action: "organizer_appeal_rejected",
+    ip: getClientIp(req),
+    userId: req.user!.id,
+    userEmail: adminEmail,
+    path: req.originalUrl,
+    method: req.method,
+    details: { targetEmail, note },
+  });
+
+  res.json({
+    success: true,
+    message: `Organizer ${targetEmail} appeal marked as rejected.`,
+    data: result,
   });
 });
 

@@ -11,6 +11,7 @@ import eventsRouter from "./routes/events.routes.js";
 import joinsRouter from "./routes/joins.routes.js";
 import subscribersRouter from "./routes/subscribers.routes.js";
 import adminRouter from "./routes/admin.routes.js";
+import organizersRouter from "./routes/organizers.routes.js";
 
 const app = express();
 
@@ -96,6 +97,7 @@ app.get("/api/health", async (_req, res) => {
 app.use("/api/events", eventsRouter);
 app.use("/api/joins", joinsRouter);
 app.use("/api/subscribers", subscribersRouter);
+app.use("/api/organizers", organizersRouter);
 app.use("/api/admin", adminRouter);
 
 app.use(notFoundHandler);
