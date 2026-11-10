@@ -2,6 +2,7 @@ import { Router } from "express";
 import { getDb } from "../db/client.js";
 import { verifyJwt, optionalVerifyJwt } from "../middleware/verifyJwt.js";
 import { invalidateAdminMetricsCache } from "./admin.routes.js";
+import { logSecurityAudit } from "../utils/auditLogger.js";
 
 const router = Router();
 
@@ -60,10 +61,10 @@ router.post("/", optionalVerifyJwt, async (req, res, next) => {
       (typeof req.body?.email === "string" ? req.body.email : "");
     const userEmail = rawEmail.toLowerCase().trim();
 
-    if (!userEmail) {
+    if (!userEmail || !/^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/.test(userEmail)) {
       return res.status(400).json({
         success: false,
-        message: "Email address is required to subscribe.",
+        message: "Please provide a valid email address with a domain (e.g. name@example.com).",
       });
     }
 
@@ -81,12 +82,14 @@ router.post("/", optionalVerifyJwt, async (req, res, next) => {
       });
     }
 
+    const isReSubscribing = Boolean(existing && existing.status === "unsubscribed");
+
     const updateDoc = {
       email: userEmail,
       userId: req.user?.id || existing?.userId || null,
       userName: req.user?.name || existing?.userName || userEmail.split("@")[0],
       status: "subscribed",
-      subscribedAt: new Date(),
+      subscribedAt: existing?.subscribedAt || new Date(),
       unsubscribedAt: null,
       ip: req.ip || null,
       userAgent: (req.headers["user-agent"] as string) || null,
@@ -100,9 +103,25 @@ router.post("/", optionalVerifyJwt, async (req, res, next) => {
 
     invalidateAdminMetricsCache();
 
+    logSecurityAudit({
+      action: "subscriber_added",
+      ip: req.ip || "unknown",
+      userId: req.user?.id || null,
+      userEmail: userEmail,
+      path: "/api/subscribers",
+      method: "POST",
+      details: {
+        isRegisteredUser: Boolean(req.user),
+        isReSubscribing,
+        subscriberName: updateDoc.userName,
+      },
+    }).catch(() => {});
+
     return res.status(201).json({
       success: true,
-      message: "Thank you for subscribing to community updates!",
+      message: isReSubscribing
+        ? "Welcome back! You have successfully re-subscribed to community updates."
+        : "Thank you for subscribing to community updates!",
       data: { email: userEmail, isSubscribed: true },
       isSubscribed: true,
       email: userEmail,
@@ -149,6 +168,18 @@ router.post("/unsubscribe", optionalVerifyJwt, async (req, res, next) => {
     );
 
     invalidateAdminMetricsCache();
+
+    logSecurityAudit({
+      action: "subscriber_unsubscribed",
+      ip: req.ip || "unknown",
+      userId: req.user?.id || null,
+      userEmail: userEmail,
+      path: "/api/subscribers/unsubscribe",
+      method: "POST",
+      details: {
+        isRegisteredUser: Boolean(req.user),
+      },
+    }).catch(() => {});
 
     return res.status(200).json({
       success: true,
@@ -199,6 +230,18 @@ router.delete("/", optionalVerifyJwt, async (req, res, next) => {
     );
 
     invalidateAdminMetricsCache();
+
+    logSecurityAudit({
+      action: "subscriber_unsubscribed",
+      ip: req.ip || "unknown",
+      userId: req.user?.id || null,
+      userEmail: userEmail,
+      path: "/api/subscribers/unsubscribe",
+      method: "POST",
+      details: {
+        isRegisteredUser: Boolean(req.user),
+      },
+    }).catch(() => {});
 
     return res.status(200).json({
       success: true,

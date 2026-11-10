@@ -3,9 +3,11 @@ import { env } from "./config/env.js";
 import { closeDb, getDb } from "./db/client.js";
 import type { JoinDoc } from "./types/models.js";
 import { checkAndCreateEventReminders } from "./services/notificationService.js";
+import { startBackupScheduler, stopBackupScheduler } from "./services/backupScheduler.js";
 
 const server = app.listen(env.port, () => {
   console.log(`Hatey Hat API listening on http://localhost:${env.port}`);
+  startBackupScheduler();
 });
 
 // Periodic reminder scanner running every 1 minute for upcoming initiatives (24h, 12h, 1h)
@@ -32,6 +34,7 @@ const reminderScanner = setInterval(async () => {
 
 const shutdown = () => {
   clearInterval(reminderScanner);
+  stopBackupScheduler();
   server.close(async () => {
     await closeDb();
     process.exit(0);

@@ -393,15 +393,8 @@ router.post("/", writeLimiter, verifyJwt, validateBody(createEventSchema), async
 
   // Check organizer eligibility & strikes
   const status = await getOrganizerStatus(user.email);
-  if (!status.canCreate) {
-    if (status.stage === "permanently_banned") {
-      throw ApiError.forbidden(
-        "Your account has been permanently prohibited from organizing initiatives due to repeated policy violations after reinstatement."
-      );
-    }
-    throw ApiError.forbidden(
-      "Your event creation privileges are currently suspended due to repeated cancellations before conclusion. Please submit an appeal to the administrator."
-    );
+  if (!status.canCreate || (status as any).isSuspended) {
+    throw ApiError.forbidden("Your account is suspend");
   }
 
   // Enforce conflict protection: prevent multiple events with same category and location on the same day

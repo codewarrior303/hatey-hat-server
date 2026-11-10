@@ -16,7 +16,11 @@ export interface SecurityAuditEntry {
     | "organizer_appeal_rejected"
     | "organizer_unbanned"
     | "organizer_auto_banned"
-    | "organizer_auto_unbanned";
+    | "organizer_auto_unbanned"
+    | "subscriber_added"
+    | "subscriber_unsubscribed"
+    | "user_deleted"
+    | "database_backup_completed";
   ip: string;
   userId?: string | null;
   userEmail?: string | null;

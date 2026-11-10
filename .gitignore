@@ -9,3 +9,4 @@ dist/
 .github/
 .npmrc
 AGENTS.md
+backups/

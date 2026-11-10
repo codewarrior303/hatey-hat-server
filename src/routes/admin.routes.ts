@@ -18,6 +18,7 @@ import {
   rejectOrganizerAppeal,
   unbanOrganizer,
 } from "../services/organizerStrike.service.js";
+import { performDatabaseBackup, getBackupStatus } from "../services/backupScheduler.js";
 
 export const ADMIN_EMAIL = "abirahnafshahriar@gmail.com";
 
@@ -73,6 +74,9 @@ router.get("/metrics", verifyJwt, requireAdmin, async (_req, res) => {
   const metricsColl = db.collection("metrics");
   const auditColl = db.collection("security_audit");
   const subscribersColl = db.collection("subscribers");
+  const usersColl = db.collection("user");
+  const accountsColl = db.collection("account");
+  const sessionsColl = db.collection("session");
 
   const [
     currentEvents,
@@ -86,6 +90,9 @@ router.get("/metrics", verifyJwt, requireAdmin, async (_req, res) => {
     auditCreatedCount,
     recentAudits,
     subscribersList,
+    usersList,
+    accountsList,
+    activeSessionsList,
   ] = await Promise.all([
     eventsColl.find({}).sort({ eventDate: -1 }).toArray(),
     eventsColl.countDocuments({ eventDate: { $gt: now } }),
@@ -98,7 +105,77 @@ router.get("/metrics", verifyJwt, requireAdmin, async (_req, res) => {
     auditColl.countDocuments({ action: "event_created" }),
     auditColl.find({}).sort({ timestamp: -1 }).limit(100).toArray(),
     subscribersColl.find({}).sort({ subscribedAt: -1, unsubscribedAt: -1, _id: -1 }).toArray(),
+    usersColl.find({}).sort({ createdAt: -1 }).toArray(),
+    accountsColl.find({}).toArray(),
+    sessionsColl.find({ expiresAt: { $gt: now } }).toArray(),
   ]);
+
+  // Purge any legacy dummy / test accounts ending in @example.com or @test.com
+  const realUsersList = usersList.filter(
+    (u: any) => !/@(example\.com|test\.com)$/i.test(u.email || "")
+  );
+
+  if (usersList.length !== realUsersList.length) {
+    usersColl.deleteMany({ email: { $regex: /@(example\.com|test\.com)$/i } }).catch(() => {});
+    accountsColl.deleteMany({ email: { $regex: /@(example\.com|test\.com)$/i } }).catch(() => {});
+  }
+
+  // Automatically upgrade any low-res =s96-c Google avatars in the database to 4K Ultra HD =s2560-p
+  for (const u of realUsersList) {
+    if (u.image && typeof u.image === "string" && (u.image.includes("=s96") || u.image.includes("=s800"))) {
+      const upgradedUrl = u.image.replace(/=s\d+[^?#]*/i, "=s2560-p");
+      usersColl.updateOne({ _id: u._id }, { $set: { image: upgradedUrl } }).catch(() => {});
+      u.image = upgradedUrl;
+    }
+  }
+
+  const activeUserIds = new Set(
+    activeSessionsList.map((s: any) => String(s.userId))
+  );
+
+  const formattedUsers = realUsersList.map((u: any) => {
+    const matchingAccounts = accountsList.filter(
+      (a: any) =>
+        String(a.userId) === String(u._id) ||
+        String(a.userId) === String(u.id) ||
+        a.userId === u._id
+    );
+    const providerIds = matchingAccounts.map((a: any) => a.providerId);
+    const provider = providerIds.includes("google") ? "google" : "email";
+
+    const userIdStr = u._id?.toString() || String(u.id);
+    const isOnline = activeUserIds.has(userIdStr) || activeUserIds.has(String(u.id));
+    const isBanned = Boolean(u.isBanned || u.banned || u.status === "suspended");
+    const status: "suspended" | "active" | "inactive" = isBanned
+      ? "suspended"
+      : isOnline
+      ? "active"
+      : "inactive";
+
+    // Upgrade Google profile avatar directly to =s2560-p (4K Ultra HD resolution with portrait face crop)
+    let finalImage = u.image || u.photoURL || u.avatar || null;
+    if (finalImage && typeof finalImage === "string") {
+      if (
+        finalImage.includes("googleusercontent.com") ||
+        finalImage.includes("ggpht.com") ||
+        finalImage.includes("bp.blogspot.com")
+      ) {
+        finalImage = finalImage.replace(/=s\d+[^?#]*/i, "=s2560-p");
+      }
+    }
+
+    return {
+      _id: u._id?.toString() || u.id,
+      name: u.name || "Volunteer",
+      email: u.email,
+      image: finalImage,
+      provider,
+      status,
+      isBanned,
+      bannedAt: u.bannedAt || null,
+      createdAt: u.createdAt || u._id?.getTimestamp?.() || new Date(),
+    };
+  });
 
   const totalActiveSubscribers = subscribersList.filter(
     (s: any) => s.status !== "unsubscribed"
@@ -170,11 +247,18 @@ router.get("/metrics", verifyJwt, requireAdmin, async (_req, res) => {
       currentEventsCount: currentEvents.length,
       totalJoins,
       liveJoins: liveJoinsCount,
-      totalSubscribers: totalActiveSubscribers,
+      totalSubscribers: subscribersList.length,
+      activeSubscribers: totalActiveSubscribers,
       totalUnsubscribed,
+      totalUsers: formattedUsers.length,
+      activeUsers: formattedUsers.filter((u) => u.status === "active").length,
+      inactiveUsers: formattedUsers.filter((u) => u.status === "inactive").length,
+      googleUsers: formattedUsers.filter((u) => u.provider === "google").length,
+      emailUsers: formattedUsers.filter((u) => u.provider === "email").length,
     },
     events: eventBreakdown,
     subscribers: formattedSubscribers,
+    users: formattedUsers,
     recentActivity: recentAudits,
   };
 
@@ -374,6 +458,228 @@ router.post("/appeals/:email/unban", verifyJwt, requireAdmin, async (req, res) =
     success: true,
     message: `Organizer ${targetEmail} has been unbanned and restored on probation.`,
     data: result,
+  });
+});
+
+/** POST /api/admin/users/:id/toggle-ban – suspend or unban a user account */
+router.post("/users/:id/toggle-ban", verifyJwt, requireAdmin, async (req, res) => {
+  const db = await getDb();
+  const usersColl = db.collection("user");
+  const strikesColl = db.collection("organizer_strikes");
+  const sessionsColl = db.collection("session");
+
+  const userIdParam = String(req.params.id || "");
+  let targetUser: any = null;
+
+  try {
+    const objId = toObjectId(userIdParam, "user id");
+    targetUser = await usersColl.findOne({ _id: objId });
+  } catch {
+    // fallback lookup by id string or email
+    targetUser = await usersColl.findOne({
+      $or: [{ id: userIdParam }, { email: userIdParam.toLowerCase().trim() }],
+    });
+  }
+
+  if (!targetUser) {
+    throw ApiError.notFound("User account not found");
+  }
+
+  const userEmail = targetUser.email.toLowerCase().trim();
+  const adminEmail = req.user!.email;
+
+  // Protect admin account from accidental self-ban
+  if (userEmail === adminEmail.toLowerCase().trim()) {
+    throw ApiError.badRequest("You cannot ban your own administrator account.");
+  }
+
+  const currentlyBanned = Boolean(
+    targetUser.isBanned || targetUser.banned || targetUser.status === "suspended"
+  );
+  const nextBanState = !currentlyBanned;
+
+  if (nextBanState) {
+    // 1. Suspend User Account
+    await usersColl.updateOne(
+      { _id: targetUser._id },
+      {
+        $set: {
+          isBanned: true,
+          banned: true,
+          status: "suspended",
+          bannedAt: new Date(),
+          bannedBy: adminEmail,
+          updatedAt: new Date(),
+        },
+      }
+    );
+
+    // 2. Invalidate active sessions to immediately log out suspended user
+    await sessionsColl
+      .deleteMany({
+        $or: [
+          { userId: targetUser._id },
+          { userId: String(targetUser._id) },
+          ...(targetUser.id ? [{ userId: targetUser.id }] : []),
+        ],
+      })
+      .catch(() => {});
+
+    // 3. Prevent user from creating any events
+    await strikesColl.updateOne(
+      { userEmail },
+      {
+        $set: {
+          stage: "permanently_banned",
+          bannedAt: new Date(),
+          updatedAt: new Date(),
+        },
+        $setOnInsert: {
+          userEmail,
+          earlyCancellations: 3,
+          probationStrikes: 0,
+          cancellationHistory: [],
+        },
+      },
+      { upsert: true }
+    );
+
+    await logSecurityAudit({
+      action: "organizer_auto_banned",
+      ip: getClientIp(req),
+      userId: req.user!.id,
+      userEmail: adminEmail,
+      path: req.originalUrl,
+      method: req.method,
+      details: { targetEmail: userEmail, suspended: true },
+    });
+
+    invalidateAdminMetricsCache();
+
+    return res.json({
+      success: true,
+      message: `User account for ${userEmail} has been suspended.`,
+      isBanned: true,
+    });
+  } else {
+    // 1. Unban User Account
+    await usersColl.updateOne(
+      { _id: targetUser._id },
+      {
+        $set: {
+          isBanned: false,
+          banned: false,
+          status: "active",
+          updatedAt: new Date(),
+        },
+        $unset: {
+          bannedAt: "",
+          bannedBy: "",
+        },
+      }
+    );
+
+    // 2. Restore normal event creation eligibility
+    await strikesColl.updateOne(
+      { userEmail },
+      {
+        $set: {
+          stage: "normal",
+          earlyCancellations: 0,
+          probationStrikes: 0,
+          updatedAt: new Date(),
+        },
+      }
+    );
+
+    await logSecurityAudit({
+      action: "organizer_unbanned",
+      ip: getClientIp(req),
+      userId: req.user!.id,
+      userEmail: adminEmail,
+      path: req.originalUrl,
+      method: req.method,
+      details: { targetEmail: userEmail, unbanned: true },
+    });
+
+    invalidateAdminMetricsCache();
+
+    return res.json({
+      success: true,
+      message: `User account for ${userEmail} has been unbanned.`,
+      isBanned: false,
+    });
+  }
+});
+
+/** GET /api/admin/backup/status – get current backup health, retention, and next scheduled Bangladesh midnight run */
+router.get("/backup/status", verifyJwt, requireAdmin, async (_req, res) => {
+  const status = await getBackupStatus();
+  res.json({
+    success: true,
+    data: status,
+  });
+});
+
+/** POST /api/admin/backup/trigger – trigger on-demand snapshot backup with full verification */
+router.post("/backup/trigger", verifyJwt, requireAdmin, async (req, res) => {
+  const result = await performDatabaseBackup("manual");
+  if (!result.success) {
+    throw new ApiError(500, result.error || "Manual backup failed.");
+  }
+  res.json({
+    success: true,
+    message: "Manual database snapshot and health verification completed successfully.",
+    data: result.manifest,
+  });
+});
+
+/** DELETE /api/admin/users/:id – permanently remove a user account from database */
+router.delete("/users/:id", verifyJwt, requireAdmin, async (req, res) => {
+  const db = await getDb();
+  const targetId = req.params.id;
+  const usersColl = db.collection("user");
+  const accountsColl = db.collection("account");
+  const sessionsColl = db.collection("session");
+
+  let userDoc: any = null;
+  const objId = toObjectId(targetId);
+  if (objId) {
+    userDoc = await usersColl.findOne({ _id: objId as any });
+  }
+  if (!userDoc) {
+    userDoc = await usersColl.findOne({ id: targetId });
+  }
+
+  if (!userDoc) {
+    throw ApiError.notFound("User account not found in database.");
+  }
+
+  const userEmail = (userDoc.email || "").toLowerCase().trim();
+  if (userEmail === ADMIN_EMAIL.toLowerCase().trim()) {
+    throw ApiError.badRequest("Primary administrator account cannot be deleted.");
+  }
+
+  const query = userDoc._id ? { $or: [{ _id: userDoc._id }, { id: targetId }] } : { id: targetId };
+  await usersColl.deleteOne(query);
+  await accountsColl.deleteMany({ $or: [{ userId: String(userDoc._id) }, { userId: targetId }] });
+  await sessionsColl.deleteMany({ $or: [{ userId: String(userDoc._id) }, { userId: targetId }] });
+
+  await logSecurityAudit({
+    action: "user_deleted",
+    ip: getClientIp(req),
+    userId: req.user!.id,
+    userEmail: req.user!.email,
+    path: req.originalUrl,
+    method: req.method,
+    details: { deletedEmail: userEmail, deletedName: userDoc.name },
+  });
+
+  invalidateAdminMetricsCache();
+
+  res.json({
+    success: true,
+    message: `Account for ${userDoc.name || userEmail} has been permanently deleted from the database.`,
   });
 });
 

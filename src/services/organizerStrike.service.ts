@@ -25,6 +25,23 @@ export async function getOrganizerStatus(userEmail: string) {
   }
 
   const db = await getDb();
+  const userDoc = await db.collection("user").findOne({ email: normalizedEmail });
+  if (userDoc?.isBanned || userDoc?.banned || userDoc?.status === "suspended") {
+    return {
+      stage: "permanently_banned" as const,
+      earlyCancellations: 3,
+      probationStrikes: 0,
+      remainingStrikes: 0,
+      canCreate: false,
+      isSuspended: true,
+      canAppeal: false,
+      appealCooldownDaysRemaining: 0,
+      appealCooldownHoursRemaining: 0,
+      appealRequest: null,
+      cancellationHistory: [],
+    };
+  }
+
   const col = db.collection<OrganizerStrikeDoc>("organizer_strikes");
   const doc = await col.findOne({ userEmail: normalizedEmail });
 
@@ -409,6 +426,23 @@ export async function submitOrganizerAppeal(
 ) {
   const normalizedEmail = userEmail.toLowerCase().trim();
   const db = await getDb();
+  const userDoc = await db.collection("user").findOne({ email: normalizedEmail });
+  if (userDoc?.isBanned || userDoc?.banned || userDoc?.status === "suspended") {
+    return {
+      stage: "permanently_banned" as const,
+      earlyCancellations: 3,
+      probationStrikes: 0,
+      remainingStrikes: 0,
+      canCreate: false,
+      isSuspended: true,
+      canAppeal: false,
+      appealCooldownDaysRemaining: 0,
+      appealCooldownHoursRemaining: 0,
+      appealRequest: null,
+      cancellationHistory: [],
+    };
+  }
+
   const col = db.collection<OrganizerStrikeDoc>("organizer_strikes");
   const doc = await col.findOne({ userEmail: normalizedEmail });
 
